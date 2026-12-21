@@ -1,0 +1,5 @@
+<Bindings>
+  <Binding name="SIMPLESNIPER_STEP" header="SIMPLESNIPER" runOnUp="true">
+    if keystate == "up" then SimpleSniperStep() end
+  </Binding>
+</Bindings>
