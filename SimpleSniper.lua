@@ -4,6 +4,13 @@ BINDING_NAME_SIMPLESNIPER_STEP = "Buy Now / Confirm"
 local AH = C_AuctionHouse
 local SEARCH_INTERVAL = 3
 local db, slot, p, key, open, phase, offer, deadline
+local function itemUnavailable(code)
+    if issecretvalue and issecretvalue(code) then return false end
+    if type(code)~="number" then return false end
+    local errors=Enum and Enum.AuctionHouseError
+    return errors and (code==errors.ItemNotFound or code==errors.ItemNotAvailable
+        or code==errors.NotEnoughItems or code==errors.Unavailable)
+end
 -- One gate for automatic and uncached-name searches, across all slots.
 local allowedAt=0
 local function claimSearch()
@@ -687,13 +694,15 @@ events:SetScript("OnEvent",function(_,event,a,b)
             p.pending=nil
             ready("Purchase failed.")
         elseif event=="AUCTION_HOUSE_SHOW_ERROR" then
-            draw("Auction House error. Waiting for the purchase result.")
+            draw(itemUnavailable(a) and "Item no longer available. Waiting for purchase result."
+                or "Auction House error. Waiting for the purchase result.")
         end
     elseif event=="COMMODITY_PRICE_UNAVAILABLE" and (phase=="quote" or phase=="confirm") then
         cancel()
         ready("Quote unavailable. Checking again soon.")
     elseif event=="AUCTION_HOUSE_SHOW_ERROR" then
         cancel()
-        load(slot,"Auction House error. Check the game message before restarting.")
+        load(slot,itemUnavailable(a) and "Item no longer available. Restart SimpleSniper."
+            or "Auction House request stopped. Check the game message before restarting.")
     end
 end)
