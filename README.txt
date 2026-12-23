@@ -1,4 +1,4 @@
-SimpleSniper 0.4.6 | WoW Forever 1.60.1 | Test build
+SimpleSniper 0.4.7 | WoW Forever 1.60.1 | Test build
 
 INSTALL
 Exit WoW. In Battle.net select Forever and use Show in Explorer to locate
@@ -8,9 +8,11 @@ Interface/AddOns/SimpleSniper/SimpleSniper.toc. Enable it at character select.
 
 FIRST TEST
 1. Open the Auction House. Drag the panel to move it. /ss toggles it.
-2. Pick a slot. Enter a cheap material's exact local name or numeric item
-   ID. Wool Cloth (2592) and common cloth names work without cached data.
-   Other uncached names use Auction House listings. Try an ID if absent.
+2. Pick a slot. Enter an item's exact local name or numeric item ID.
+   Wool Cloth (2592), Iron Ore (2772), and common cloth names work without
+   cached data. Other uncached names search all returned Auction House pages
+   and wait for item data to load. An exact named variant is kept as its own
+   search key. Enter an ID when multiple items share a name.
 3. Set target 1, budget 1 gold, and a unit cap below the market price.
    Fields for gold, silver and copper are separate. Click Start. Verify
    the resolved name and ID. Watch the search count increase.
@@ -64,8 +66,9 @@ Check the quantity and total before pressing BUY NOW.
 LIMITS
 * Five slots per character. Budgets are in whole gold per slot. Other
   purchases and other slots do not count against a slot's budget.
-* Individual auctions must fit in full. No bids, pets or suffix
-  selection. Intended for ordinary base item IDs.
+* Individual auctions must fit in full. Buyouts only. A named suffix or
+  pet variant is eligible only when the exact matching auction key was
+  resolved. Numeric item IDs select the base item.
 * Only returned listings are checked. Search waits at least three seconds
   and waits for the game's throttle. Only searches repeat automatically.
 * Use one buying interface at a time. Disable competing AH addons for

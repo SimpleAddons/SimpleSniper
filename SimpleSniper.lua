@@ -284,7 +284,7 @@ local function load(i,msg)
     p=db[i]
     key,offer=nil,nil
     local price=p and p.price or 0
-    local values={p and tostring(p.id) or "",p and p.qty or 1,math.floor(price/10000),math.floor(price/100)%100,price%100,p and math.floor(p.limit/10000) or 1}
+    local values={p and (p.searchKey and p.name or tostring(p.id)) or "",p and p.qty or 1,math.floor(price/10000),math.floor(price/100)%100,price%100,p and math.floor(p.limit/10000) or 1}
     for j,e in ipairs(fields) do e:ClearFocus() e:SetText(tostring(values[j])) end
     if p and type(p.pending)=="table" then
         msg=("Check mail and gold: %d for %s. Did this purchase go through?"):format(p.pending.n,money(p.pending.total))
@@ -362,46 +362,111 @@ local function ready(msg)
     end
     state("search",msg or ("Maximum "..money(p.price).." each. Checking automatically."))
 end
--- These base items can be searched even before the client caches their names.
-local cloth={
+-- Frequently used items can be searched even before the client caches their names.
+local knownItems={
     ["linen cloth"]={2589,"Linen Cloth"}, ["wool cloth"]={2592,"Wool Cloth"},
     ["silk cloth"]={4306,"Silk Cloth"}, ["mageweave cloth"]={4338,"Mageweave Cloth"},
     ["runecloth"]={14047,"Runecloth"}, ["felcloth"]={14256,"Felcloth"},
     ["mooncloth"]={14342,"Mooncloth"},
+    ["iron ore"]={2772,"Iron Ore"},
 }
 local function clean(text)
     return (text:match("^%s*(.-)%s*$"):gsub("%s+"," "))
 end
-local function begin(title,resolved)
-    if p and p.id~=resolved and p.count>0 then return state("off","Use another slot or reset totals before replacing this item.") end
+local function readable(value)
+    return not (issecretvalue and issecretvalue(value))
+end
+local function safe(fn,...)
+    if type(fn)~="function" then return end
+    local ok,value=pcall(fn,...)
+    if ok and readable(value) then return value end
+end
+local function normalize(text)
+    if readable(text) and type(text)=="string" and text~="" then return clean(text):lower() end
+end
+local function sameKey(first,second)
+    return first and second and first.itemID==second.itemID
+        and (first.itemSuffix or 0)==(second.itemSuffix or 0)
+        and (first.battlePetSpeciesID or 0)==(second.battlePetSpeciesID or 0)
+        and ((second.itemLevel or 0)==0 or (first.itemLevel or 0)==second.itemLevel)
+end
+local function variantKey(k)
+    if (k.itemSuffix or 0)~=0 or (k.battlePetSpeciesID or 0)~=0 then
+        return {itemID=k.itemID,itemLevel=k.itemLevel or 0,itemSuffix=k.itemSuffix or 0,battlePetSpeciesID=k.battlePetSpeciesID or 0}
+    end
+end
+local function begin(title,resolved,searchKey)
+    local targetKey=searchKey or AH.MakeItemKey(resolved)
+    if p and p.count>0 and (p.id~=resolved or not sameKey(p.searchKey or AH.MakeItemKey(p.id),targetKey)
+        or not sameKey(targetKey,p.searchKey or AH.MakeItemKey(p.id))) then
+        return state("off","Use another slot or reset totals before replacing this item.")
+    end
     local price=gold:GetNumber()*10000+silver:GetNumber()*100+copper:GetNumber()
     local limit=budget:GetNumber()*10000
     if price<=0 or limit<=0 or qty:GetNumber()<1 then return state("off","Price, quantity and gold budget must be positive.") end
-    p={name=title,id=resolved,price=price,limit=limit,qty=qty:GetNumber(),spent=p and p.spent or 0,count=p and p.count or 0}
+    p={name=title,id=resolved,searchKey=searchKey,price=price,limit=limit,qty=qty:GetNumber(),spent=p and p.spent or 0,count=p and p.count or 0}
     db[slot]=p
-    key=AH.MakeItemKey(p.id)
+    key=targetKey
     for _,e in ipairs(fields) do e:ClearFocus() end
     lastDeal=nil
     scans=0
     ready()
     if nextScan then nextScan=GetTime() updateSearch() end
 end
-local wanted,requested
+local wanted,requested,received,requestedNames,pagePending,nextLookup
+local ownBrowse=false
+local function itemTitle(id)
+    local title=safe(C_Item.GetItemNameByID,id) or safe(C_Item.GetItemInfo,id)
+    if normalize(title) then return title end
+end
 local function browseResult()
-    local title,id
-    for _,row in ipairs(AH.GetBrowseResults()) do
+    if phase~="lookup" or requested or not received then return end
+    local rows=safe(AH.GetBrowseResults)
+    if type(rows)~="table" then return end
+    local title,id,selected,unloaded
+    for _,row in ipairs(rows) do
         local k=row.itemKey
-        local data=AH.GetItemKeyInfo(k)
-        local n=(data and data.itemName) or C_Item.GetItemInfo(k.itemID)
-        if n and clean(n):lower()==wanted:lower() then
-            if id and id~=k.itemID then
-                return state("off","Multiple items share that name. Enter the numeric ID.")
+        if k and readable(k.itemID) and type(k.itemID)=="number" and k.itemID>0 then
+            local variant=variantKey(k)
+            local data=safe(AH.GetItemKeyInfo,k)
+            local n=type(data)=="table" and data.itemName
+            if not normalize(n) and not variant then n=itemTitle(k.itemID) end
+            if normalize(n)==wanted then
+                local candidate=variant or AH.MakeItemKey(k.itemID)
+                if id and (not sameKey(selected or AH.MakeItemKey(id),candidate)
+                    or not sameKey(candidate,selected or AH.MakeItemKey(id))) then
+                    return state("off","Multiple items share that name. Enter the numeric item ID.")
+                end
+                title,id,selected=n,k.itemID,variant
+            elseif not normalize(n) then
+                unloaded=true
+                if not requestedNames[k.itemID] then
+                    requestedNames[k.itemID]=true
+                    if C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID,k.itemID) end
+                end
             end
-            title,id=n,k.itemID
         end
     end
-    if id then return begin(title,id) end
-    state("off","No exact name in these listings. Check spelling or enter the item ID.")
+    local full=not AH.HasFullBrowseResults or safe(AH.HasFullBrowseResults)==true
+    if not full then
+        if not pagePending and AH.RequestMoreBrowseResults and claimSearch() then
+            pagePending=true
+            AH.RequestMoreBrowseResults()
+        end
+        return
+    end
+    if unloaded then return end
+    if id then return begin(title,id,selected) end
+    state("off","No exact item name found. Check spelling or enter the numeric item ID.")
+end
+local function externalBrowse()
+    if phase=="lookup" and not requested and not ownBrowse then
+        state("off","Another Auction House search interrupted this lookup. Press Start again.")
+    end
+end
+if AH and AH.SendBrowseQuery then
+    hooksecurefunc(AH,"SendBrowseQuery",externalBrowse)
+    if AH.SearchForItemKeys then hooksecurefunc(AH,"SearchForItemKeys",externalBrowse) end
 end
 arm:SetScript("OnClick",function()
     if phase=="lookup" then return state("off","Lookup cancelled.") end
@@ -413,25 +478,34 @@ arm:SetScript("OnClick",function()
     local text=clean(item:GetText())
     local id=tonumber(text:match("^%d+$"))
     if text=="" or (id and (id<1 or id>2147483647)) then return draw("Enter a valid item name or ID.") end
-    local known=cloth[text:lower()]
+    if p and p.searchKey and normalize(p.name)==normalize(text) then return begin(p.name,p.id,p.searchKey) end
+    local known=knownItems[text:lower()]
     if known then return begin(known[2],known[1]) end
     if id then
-        for _,entry in pairs(cloth) do
+        for _,entry in pairs(knownItems) do
             if id==entry[1] then return begin(entry[2],id) end
         end
     end
-    local title,link=C_Item.GetItemInfo(id or text)
-    local resolved=link and tonumber(link:match("item:(%d+)"))
-    if title and resolved and (id==resolved or (not id and clean(title):lower()==text:lower())) then
-        return begin(title,resolved)
-    end
-    wanted,requested=text,id
     if id then
-        state("lookup","Loading item data for #"..id.."...",8)
-        C_Item.RequestLoadItemDataByID(id)
+        local title=itemTitle(id)
+        if title then return begin(title,id) end
+    else
+        local ok,title,link=pcall(C_Item.GetItemInfo,text)
+        local resolved=ok and readable(link) and type(link)=="string" and tonumber(link:match("item:(%d+)"))
+        if resolved and normalize(title)==normalize(text) and normalize(itemTitle(resolved))==normalize(text) then
+            return begin(title,resolved)
+        end
+    end
+    wanted,requested=normalize(text),id
+    received,requestedNames,pagePending,nextLookup=false,{},false,0
+    if id then
+        state("lookup","Loading item data for #"..id.."...",15)
+        if C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID,id) end
     elseif claimSearch() then
-        state("lookup","Looking up the exact name at the Auction House...",8)
-        AH.SendBrowseQuery({searchString=text,sorts={}})
+        state("lookup","Looking up the exact name at the Auction House...",30)
+        ownBrowse=true
+        AH.SendBrowseQuery({searchString=text,sorts={},filters={},itemClassFilters={}})
+        ownBrowse=false
     else
         draw("Auction House busy. Try Start again shortly.")
     end
@@ -490,7 +564,7 @@ local function best(commodity)
         local r=AH.GetItemSearchResultInfo(key,i)
         if r and not r.containsOwnerItem and not r.containsAccountItem and r.quantity>0 then
             local n,cost=r.quantity,r.buyoutAmount
-            local matches=r.itemKey.itemID==p.id and (r.itemKey.itemSuffix or 0)==0 and (r.itemKey.battlePetSpeciesID or 0)==0
+            local matches=sameKey(r.itemKey,key)
             if matches and cost and cost>0 and (not lowest or cost/n<lowest) then
                 lowest=cost/n
                 if cost>p.price*n then
@@ -509,7 +583,7 @@ local function best(commodity)
         end
     end
     if not choice and not reason then
-        reason=count==0 and "No listings returned. Checking again soon." or "No eligible buyouts. Own listings, bids and variants are excluded."
+        reason=count==0 and "No listings returned. Checking again soon." or "No eligible buyouts matching this item and your limits."
     end
     return choice,reason
 end
@@ -591,6 +665,12 @@ panel:SetScript("OnUpdate",function()
     if phase=="search" then
         updateSearch()
         if nextScan and GetTime()>=math.max(nextScan,allowedAt) then search() end
+    elseif phase=="lookup" and GetTime()>=(nextLookup or 0) then
+        nextLookup=GetTime()+.3
+        if requested then
+            local title=itemTitle(requested)
+            if title then begin(title,requested) end
+        else browseResult() end
     end
 end)
 panel:SetScript("OnHide",function() release() if db then leaveSettings() stop() end end)
@@ -604,7 +684,7 @@ SlashCmdList.SIMPLESNIPER=function()
     if panel:IsShown() then applyKey() end
 end
 local events=CreateFrame("Frame")
-for _,event in ipairs({"ADDON_LOADED","ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN","ITEM_DATA_LOAD_RESULT","AUCTION_HOUSE_BROWSE_RESULTS_UPDATED","AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED",
+for _,event in ipairs({"ADDON_LOADED","ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN","ITEM_DATA_LOAD_RESULT","ITEM_KEY_ITEM_INFO_RECEIVED","AUCTION_HOUSE_BROWSE_RESULTS_UPDATED","AUCTION_HOUSE_BROWSE_RESULTS_ADDED","AUCTION_HOUSE_BROWSE_FAILURE","AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED",
     "COMMODITY_SEARCH_RESULTS_UPDATED","ITEM_SEARCH_RESULTS_UPDATED","COMMODITY_PRICE_UPDATED",
     "COMMODITY_PRICE_UNAVAILABLE","COMMODITY_PURCHASE_SUCCEEDED","COMMODITY_PURCHASED","COMMODITY_PURCHASE_FAILED",
     "AUCTION_HOUSE_PURCHASE_COMPLETED","AUCTION_HOUSE_SHOW_ERROR","PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","UPDATE_BINDINGS"}) do
@@ -653,19 +733,20 @@ events:SetScript("OnEvent",function(_,event,a,b)
     elseif not open or phase=="off" or expired() then return
     elseif phase=="lookup" then
         if requested and event=="ITEM_DATA_LOAD_RESULT" and a==requested then
-            local title,link=C_Item.GetItemInfo(requested)
-            if b and title and link and tonumber(link:match("item:(%d+)"))==requested then
-                begin(title,requested)
-            else
+            local title=itemTitle(requested)
+            if title then begin(title,requested)
+            elseif b==false then
                 state("off","Item data unavailable. Check the ID and try again.")
             end
-        elseif not requested and event=="AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
-            browseResult()
-        elseif event=="AUCTION_HOUSE_SHOW_ERROR" then
+        elseif not requested and (event=="AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event=="AUCTION_HOUSE_BROWSE_RESULTS_ADDED") then
+            received,pagePending,nextLookup=true,false,0
+        elseif not requested and (event=="ITEM_DATA_LOAD_RESULT" or event=="ITEM_KEY_ITEM_INFO_RECEIVED") then
+            nextLookup=0
+        elseif event=="AUCTION_HOUSE_SHOW_ERROR" or event=="AUCTION_HOUSE_BROWSE_FAILURE" then
             state("off","Auction House lookup failed. Try an item ID.")
         end
     elseif phase=="waiting" and event=="COMMODITY_SEARCH_RESULTS_UPDATED" and a==p.id then scanResult(true)
-    elseif phase=="waiting" and event=="ITEM_SEARCH_RESULTS_UPDATED" and a.itemID==p.id then scanResult(false)
+    elseif phase=="waiting" and event=="ITEM_SEARCH_RESULTS_UPDATED" and sameKey(a,key) then scanResult(false)
     elseif event=="COMMODITY_PRICE_UPDATED" and phase=="confirm" then
         cancel()
         ready("Quote updated. Check a fresh offer.")
