@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: SimpleSniper
 ## Notes: Player-triggered Auction House searches and capped buyouts for Forever.
-## Version: 0.4.7
+## Version: 0.4.8
 ## SavedVariablesPerCharacter: SimpleSniperDB
 SimpleSniper.lua

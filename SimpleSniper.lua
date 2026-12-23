@@ -4,6 +4,7 @@ BINDING_NAME_SIMPLESNIPER_STEP = "Buy Now / Confirm"
 local AH = C_AuctionHouse
 local SEARCH_INTERVAL = 3
 local db, slot, p, key, open, phase, offer, deadline
+local automaticQuote,quoteNeedsClick=false,false
 local function itemUnavailable(code)
     if issecretvalue and issecretvalue(code) then return false end
     if type(code)~="number" then return false end
@@ -23,6 +24,15 @@ local function claimSearch()
     allowedAt=now+SEARCH_INTERVAL
     return true
 end
+local media="Interface\\AddOns\\SimpleSniper\\Media\\"
+local paper=media.."Parchment"
+local leather=media.."LeatherButton"
+local green=media.."GreenButton"
+local serif=media.."PT_Serif-Web-Bold.ttf"
+local ink={.08,.05,.025}
+local cream={1,.94,.78}
+local locale=GetLocale and GetLocale()
+if locale=="koKR" or locale=="zhCN" or locale=="zhTW" or locale=="jaJP" then serif=STANDARD_TEXT_FONT end
 local panel = CreateFrame("Frame", "SimpleSniperPanel", UIParent, "BackdropTemplate")
 panel:SetSize(352, 460)
 panel:SetPoint("RIGHT", UIParent, "RIGHT", -20, 0)
@@ -33,29 +43,69 @@ panel:EnableMouse(true)
 panel:RegisterForDrag("LeftButton")
 panel:SetScript("OnDragStart", panel.StartMoving)
 panel:SetScript("OnDragStop", panel.StopMovingOrSizing)
-panel:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8", edgeFile="Interface\\Tooltips\\UI-Tooltip-Border",edgeSize=15})
-panel:SetBackdropColor(.035,.055,.08,.98)
+local cover=panel:CreateTexture(nil,"BACKGROUND")
+cover:SetTexture(media.."Journal")
+cover:SetAllPoints()
 panel:Hide()
 
+local function font(control,size,color)
+    if control:SetFont(serif,size,"")==false then control:SetFont(STANDARD_TEXT_FONT,size,"") end
+    control:SetTextColor(unpack(color or ink))
+end
+local function inset(parent,x,y,w,h)
+    local box=CreateFrame("Frame",nil,parent,"BackdropTemplate")
+    box:SetPoint("TOPLEFT",x,-y); box:SetSize(w,h)
+    box:SetBackdrop({bgFile=paper,edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1})
+    box:SetBackdropColor(.90,.86,.79,1); box:SetBackdropBorderColor(.50,.30,.13,1)
+    return box
+end
 local function label(x,y,w,h,style,parent)
-    local t = (parent or panel):CreateFontString(nil,"OVERLAY",style or "GameFontHighlight")
+    local t = (parent or panel):CreateFontString(nil,"OVERLAY")
     t:SetPoint("TOPLEFT",x,-y)
     t:SetSize(w,h)
     t:SetJustifyH("LEFT")
+    font(t,style=="GameFontNormalLarge" and 20 or style=="GameFontNormalSmall" and 11 or style=="GameFontHighlightSmall" and 11 or 13)
     return t
 end
+local function paintButton(b)
+    local shade=b:IsEnabled() and (b.pressed and .76 or b.hovered and 1 or .96) or .58
+    local art=b.selected or b.primary and b:IsEnabled() or false
+    for _,texture in ipairs(b.skin) do texture:SetTexture(art and green or leather); texture:SetVertexColor(shade,shade,shade,1) end
+    b.caption:SetTextColor(unpack((b:IsEnabled() or b.selected) and cream or {.78,.69,.51}))
+end
 local function button(x,y,w,h,text,id,parent)
-    local b = CreateFrame("Button",id,parent or panel,"UIPanelButtonTemplate")
+    local b = CreateFrame("Button",id,parent or panel)
     b:SetPoint("TOPLEFT",x,-y)
     b:SetSize(w,h)
+    local cap=math.min(h*.32,w/2)
+    local left=b:CreateTexture(nil,"BACKGROUND"); left:SetPoint("TOPLEFT"); left:SetPoint("BOTTOMLEFT"); left:SetWidth(cap); left:SetTexCoord(0,.045,0,1)
+    local right=b:CreateTexture(nil,"BACKGROUND"); right:SetPoint("TOPRIGHT"); right:SetPoint("BOTTOMRIGHT"); right:SetWidth(cap); right:SetTexCoord(.955,1,0,1)
+    local middle=b:CreateTexture(nil,"BACKGROUND"); middle:SetPoint("TOPLEFT",left,"TOPRIGHT"); middle:SetPoint("BOTTOMRIGHT",right,"BOTTOMLEFT"); middle:SetTexCoord(.045,.955,0,1)
+    b.skin={left,middle,right}
+    b.caption=b:CreateFontString(nil,"OVERLAY")
+    b.caption:SetDrawLayer("OVERLAY",7)
+    font(b.caption,h>=40 and 15 or 12,cream)
+    b.caption:SetPoint("CENTER"); b.caption:SetSize(w-8,h-4); b.caption:SetJustifyH("CENTER"); b.caption:SetJustifyV("MIDDLE")
+    b.caption:SetWordWrap(h>=40)
+    function b:SetText(value) self.caption:SetText(value); self.caption:Show() end
+    function b:GetText() return self.caption:GetText() end
     b:SetText(text)
+    b:SetScript("OnEnter",function(self) self.hovered=true; paintButton(self) end)
+    b:SetScript("OnLeave",function(self) self.hovered=false; self.pressed=false; paintButton(self) end)
+    b:SetScript("OnMouseDown",function(self) self.pressed=true; paintButton(self) end)
+    b:SetScript("OnMouseUp",function(self) self.pressed=false; paintButton(self) end)
+    b:SetScript("OnEnable",paintButton); b:SetScript("OnDisable",paintButton)
+    paintButton(b)
     return b
 end
 local function field(x,y,w,title,len,numeric,parent)
     label(x,y,w,18,"GameFontNormalSmall",parent):SetText(title)
-    local e = CreateFrame("EditBox",nil,parent or panel,"InputBoxTemplate")
-    e:SetPoint("TOPLEFT",x+5,-y-20)
-    e:SetSize(w-10,26)
+    local e = CreateFrame("EditBox",nil,parent or panel,"BackdropTemplate")
+    e:SetPoint("TOPLEFT",x,-y-20)
+    e:SetSize(w,26)
+    e:SetBackdrop({bgFile=paper,edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1})
+    e:SetBackdropColor(1.0,.96,.87,1); e:SetBackdropBorderColor(.47,.27,.12,1)
+    font(e,14); e:SetTextInsets(6,6,0,0)
     e:SetAutoFocus(false)
     e:SetMaxLetters(len)
     if numeric then e:SetNumeric(true) end
@@ -63,11 +113,19 @@ local function field(x,y,w,title,len,numeric,parent)
     e:SetScript("OnEnterPressed",e.ClearFocus)
     return e
 end
-label(16,10,270,26,"GameFontNormalLarge"):SetText("SimpleSniper")
-local close = CreateFrame("Button",nil,panel,"UIPanelCloseButton")
-close:SetPoint("TOPRIGHT",-3,-3)
+local heading=label(18,13,242,29,"GameFontNormalLarge")
+heading:SetText("SimpleSniper")
+local close=button(304,17,25,25,"")
+for _,angle in ipairs({math.pi/4,-math.pi/4}) do
+    local stroke=close:CreateTexture(nil,"OVERLAY",nil,7)
+    stroke:SetColorTexture(cream[1],cream[2],cream[3],1)
+    stroke:SetSize(2,14); stroke:SetPoint("CENTER"); stroke:SetRotation(angle)
+end
 local slots = {}
-for i=1,5 do slots[i]=button(15+(i-1)*65,44,62,25,tostring(i)) end
+for i=1,5 do
+    slots[i]=button(17+(i-1)*64,48,62,25,tostring(i))
+    font(slots[i].caption,15,cream)
+end
 local item = field(18,77,218,"Exact name or item ID",80)
 local qty = field(246,77,90,"Target qty",5,true)
 local gold = field(18,130,104,"Max each (g)",7,true)
@@ -75,19 +133,25 @@ local silver = field(128,130,48,"Silver",2,true)
 local copper = field(182,130,48,"Copper",2,true)
 local budget = field(236,130,100,"Budget (g)",7,true)
 local fields = {item,qty,gold,silver,copper,budget}
-local arm = button(15,186,195,27,"Start")
-local reset = button(215,186,122,27,"Reset totals")
-local name = label(18,218,316,22,"GameFontNormal")
-local progress = label(18,241,316,21)
-local info = label(18,267,316,48)
-local action = button(15,356,322,43,"BUY NOW","SimpleSniperAction")
+local arm = button(17,186,195,27,"Start")
+arm.primary=true; paintButton(arm)
+local reset = button(217,186,118,27,"Reset totals")
+local summary=inset(panel,17,221,318,48)
+local itemIcon=summary:CreateTexture(nil,"ARTWORK")
+itemIcon:SetPoint("TOPLEFT",6,-6); itemIcon:SetSize(36,36); itemIcon:SetTexCoord(.07,.93,.07,.93)
+local name = label(45,3,265,20,"GameFontNormal",summary)
+local progress = label(45,23,265,18,"GameFontHighlightSmall",summary)
+local quoteBox=inset(panel,17,275,318,42)
+local info = label(6,2,306,38,"GameFontHighlightSmall",quoteBox)
+info:SetJustifyV("MIDDLE"); info:SetJustifyH("CENTER")
+local action = button(17,356,318,43,"BUY NOW","SimpleSniperAction")
+action.primary=true; paintButton(action)
 action:RegisterForClicks("LeftButtonUp")
-local foot = label(18,404,316,45,"GameFontHighlightSmall")
-local gear=CreateFrame("Button",nil,panel)
-gear:SetSize(23,23)
-gear:SetPoint("TOPRIGHT",-37,-8)
-gear:SetNormalTexture("Interface\\AddOns\\SimpleSniper\\Gear")
-gear:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+local foot = label(23,404,306,36,"GameFontHighlightSmall")
+foot:SetJustifyH("CENTER")
+local gear=button(274,17,25,25,"")
+local gearIcon=gear:CreateTexture(nil,"ARTWORK")
+gearIcon:SetTexture("Interface\\AddOns\\SimpleSniper\\Gear"); gearIcon:SetSize(17,17); gearIcon:SetPoint("CENTER")
 gear:SetScript("OnEnter",function(self)
     GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
     GameTooltip:SetText("Settings")
@@ -95,28 +159,29 @@ gear:SetScript("OnEnter",function(self)
 end)
 gear:SetScript("OnLeave",function() GameTooltip:Hide() end)
 local settings=CreateFrame("Frame",nil,panel,"BackdropTemplate")
-settings:SetPoint("TOPLEFT",7,-40)
-settings:SetSize(338,413)
+settings:SetPoint("TOPLEFT",13,-43)
+settings:SetSize(326,403)
 settings:SetFrameLevel(panel:GetFrameLevel()+10)
-settings:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8"})
-settings:SetBackdropColor(.035,.055,.08,1)
+settings:SetBackdrop({bgFile=paper,edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1})
+settings:SetBackdropColor(1,1,1,1); settings:SetBackdropBorderColor(.57,.34,.14,1)
 settings:EnableMouse(true)
 settings:Hide()
 local function option(x,y,w,text)
     return button(x,y,w,30,text,nil,settings)
 end
-label(13,6,310,26,"GameFontNormalLarge",settings):SetText("Settings")
-label(13,39,310,22,"GameFontNormal",settings):SetText("Buy Now / Confirm")
-local bind=option(12,66,212,"Choose key")
-local clear=option(229,66,96,"Clear")
-local hint=label(13,101,310,51,"GameFontHighlightSmall",settings)
-local back=option(12,371,313,"Done")
-label(13,158,210,18,"GameFontNormalSmall",settings):SetText("Commodity purchase mode")
-local mode=option(12,177,207,"")
-local batch=field(230,158,96,"Fixed batch limit",5,true,settings)
-local policy=option(12,214,313,"")
-local explanation=label(13,246,311,52,"GameFontHighlightSmall",settings)
-local alert=option(12,300,313,"")
+label(10,6,306,26,"GameFontNormalLarge",settings):SetText("Settings")
+label(10,38,306,22,"GameFontNormal",settings):SetText("Buy Now")
+local bind=option(10,65,205,"Choose key")
+local clear=option(220,65,96,"Clear")
+local hint=label(10,99,306,49,"GameFontHighlightSmall",settings)
+local back=option(10,363,306,"Done")
+back.primary=true; paintButton(back)
+label(10,151,201,18,"GameFontNormalSmall",settings):SetText("Commodity purchase mode")
+local mode=option(10,170,200,"")
+local batch=field(220,151,96,"Fixed batch limit",5,true,settings)
+local policy=option(10,206,306,"")
+local explanation=label(10,239,306,51,"GameFontHighlightSmall",settings)
+local alert=option(10,292,306,"")
 local modes={"Smart Bulk","Fixed Batch","Single"}
 local details={
     "Smart Bulk takes the cheapest units up to your target and budget.",
@@ -134,8 +199,9 @@ local function saveBatch()
     batch:SetText(tostring(db.batch))
 end
 batch:SetScript("OnEditFocusLost",saveBatch)
-local status=label(18,317,316,31,"GameFontNormal")
-local coins=option(12,334,313,"")
+local status=label(23,320,306,30,"GameFontNormal")
+status:SetJustifyH("CENTER")
+local coins=option(10,327,306,"")
 local lastDeal
 local function play(file)
     PlaySoundFile("Interface\\AddOns\\SimpleSniper\\"..file..".ogg","Master")
@@ -234,6 +300,9 @@ end)
 local function money(v)
     return ("%dg %02ds %02dc"):format(math.floor(v/10000),math.floor(v/100)%100,v%100)
 end
+local function eachPrice(order)
+    return money(math.ceil(order.total/order.n))..(order.n>1 and " avg each" or " each")
+end
 local lastLabel
 local function updateSearch()
     local wait=math.ceil(math.max(allowedAt,nextScan or 0)-GetTime())
@@ -241,7 +310,7 @@ local function updateSearch()
     if phase=="waiting" or phase=="lookup" then text="Checking listings..."
     elseif phase=="search" then text=wait>0 and ("Next check in "..wait.."s") or "Checking listings..."
     elseif phase=="buy" then text="Deal found  |  "..p.name
-    elseif phase=="confirm" then text="Confirm purchase  |  "..p.name
+    elseif phase=="confirm" then text="Price verified. Ready to buy."
     elseif phase=="done" then text="Target or budget reached" end
     if text~=lastLabel then status:SetText(text) lastLabel=text end
 end
@@ -250,23 +319,33 @@ local function draw(msg)
     local busy = phase=="pending" or phase=="quote"
     local saved = db[slot]
     for i,b in ipairs(slots) do
-        b:SetText((i==slot and "|cffffcc55" or "|cffbbbbbb")..i..(db[i] and " *" or "").."|r")
+        b.selected=i==slot
+        b:SetText(i..(db[i] and " *" or ""))
         b:SetEnabled(not active)
+        paintButton(b)
     end
     for _,e in ipairs(fields) do e:SetEnabled(not active) end
     local review=not active and saved and type(saved.pending)=="table"
     arm:SetText(review and "Count purchase" or active and "Stop" or "Start")
+    arm.primary=not active; paintButton(arm)
     reset:SetText(review and "No purchase" or "Reset totals")
     gear:SetEnabled(not busy)
     arm:SetEnabled(not busy and not (saved and saved.pending==true and not active))
     reset:SetEnabled(not active and saved~=nil)
-    name:SetText(saved and (saved.name.."  #"..saved.id) or "New preset")
+    name:SetText(saved and (saved.name or tostring(saved.id)) or "New preset")
+    local texture
+    if saved and C_Item and C_Item.GetItemIconByID then
+        local ok,value=pcall(C_Item.GetItemIconByID,saved.id)
+        if ok and not (issecretvalue and issecretvalue(value)) then texture=value end
+    end
+    itemIcon:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
     progress:SetText(saved and ("Bought %d / %d    Spent %s"):format(saved.count,saved.qty,money(saved.spent)) or "Enter limits to begin.")
     if msg then info:SetText(msg) end
-    local titles={lookup="Finding item...",off="Stopped",search="BUY NOW",waiting="BUY NOW",quote="Checking price...",buy="BUY NOW",confirm="CONFIRM",pending="Purchasing...",done="Finished"}
+    local titles={lookup="Finding item...",off="Stopped",search="BUY NOW",waiting="BUY NOW",quote="Checking price...",buy="BUY NOW",confirm="BUY NOW",pending="Purchasing...",done="Finished"}
     updateSearch()
     action:SetEnabled(phase=="buy" or phase=="confirm")
-    action:SetText(titles[phase]..((phase=="buy" or phase=="confirm") and ("  "..offer.n.." for "..money(offer.total)) or ""))
+    local actionTitle=phase=="buy" and offer.commodity and quoteNeedsClick and "CHECK PRICE" or titles[phase]
+    action:SetText(actionTitle..((phase=="buy" or phase=="confirm") and ("\n"..offer.n.." @ "..eachPrice(offer)) or ""))
     refreshKey()
 end
 local function state(nextPhase,msg,seconds)
@@ -284,7 +363,7 @@ local function load(i,msg)
     p=db[i]
     key,offer=nil,nil
     local price=p and p.price or 0
-    local values={p and (p.searchKey and p.name or tostring(p.id)) or "",p and p.qty or 1,math.floor(price/10000),math.floor(price/100)%100,price%100,p and math.floor(p.limit/10000) or 1}
+    local values={p and (p.name or tostring(p.id)) or "",p and p.qty or 1,math.floor(price/10000),math.floor(price/100)%100,price%100,p and math.floor(p.limit/10000) or 1}
     for j,e in ipairs(fields) do e:ClearFocus() e:SetText(tostring(values[j])) end
     if p and type(p.pending)=="table" then
         msg=("Check mail and gold: %d for %s. Did this purchase go through?"):format(p.pending.n,money(p.pending.total))
@@ -296,6 +375,7 @@ end
 local function cancel()
     local release=phase=="quote" or phase=="confirm"
     phase="off"
+    automaticQuote=false
     if release and AH.CancelCommoditiesPurchase then AH.CancelCommoditiesPurchase() end
 end
 -- Quotes are shared with the native UI. Abandon our offer on any competing request.
@@ -356,6 +436,7 @@ reset:SetScript("OnClick",function()
 end)
 local function ready(msg)
     ownRequest=false
+    automaticQuote=false
     offer=nil
     if p.count>=p.qty or p.spent>=p.limit then
         return state("done","Target or budget reached. Stop to change presets.")
@@ -408,6 +489,7 @@ local function begin(title,resolved,searchKey)
     db[slot]=p
     key=targetKey
     for _,e in ipairs(fields) do e:ClearFocus() end
+    item:SetText(title)
     lastDeal=nil
     scans=0
     ready()
@@ -478,7 +560,7 @@ arm:SetScript("OnClick",function()
     local text=clean(item:GetText())
     local id=tonumber(text:match("^%d+$"))
     if text=="" or (id and (id<1 or id>2147483647)) then return draw("Enter a valid item name or ID.") end
-    if p and p.searchKey and normalize(p.name)==normalize(text) then return begin(p.name,p.id,p.searchKey) end
+    if p and normalize(p.name)==normalize(text) then return begin(p.name,p.id,p.searchKey) end
     local known=knownItems[text:lower()]
     if known then return begin(known[2],known[1]) end
     if id then
@@ -556,6 +638,28 @@ local function unchanged()
     local current=commodities()
     return current and current.n==offer.n and current.total==offer.total
 end
+local function quoteFallback()
+    quoteNeedsClick=true
+    automaticQuote=false
+    ownRequest=false
+    state("buy","The game requires a click to check this price.",8)
+end
+local function requestQuote(automatic)
+    if not unchanged() then return ready("Listing changed. Checking again soon.") end
+    phase="quote"
+    deadline=GetTime()+6
+    nextScan=nil
+    automaticQuote=automatic
+    ownRequest=true
+    local ok=pcall(AH.StartCommoditiesPurchase,p.id,offer.n)
+    ownRequest=false
+    if phase~="quote" then return end
+    if not ok then
+        if automatic then return quoteFallback() end
+        return load(slot,"The game blocked the price request. Restart SimpleSniper.")
+    end
+    draw("Checking the current price...")
+end
 local function best(commodity)
     if commodity then return commodities() end
     local choice,lowest,reason
@@ -593,9 +697,10 @@ local function scanResult(commodity)
     if not offer then lastDeal=nil return ready(reason) end
     local ding=not lastDeal or (not commodity and offer.auction~=lastDeal.auction)
     lastDeal=offer
-    state("buy",commodity and ((offer.limited and "Strict cap limits quantity. " or "")..
-        "Buy Now checks the price. Confirm spends gold.") or "Buy Now spends the displayed total immediately.",8)
+    state("buy",(offer.limited and "Strict cap limits quantity. " or "")..
+        eachPrice(offer)..". Cap: "..money(p.price)..".",8)
     if ding and db.sound then play("Deal") end
+    if commodity and not quoteNeedsClick then requestQuote(true) end
 end
 local function expired()
     if deadline and GetTime()>=deadline then
@@ -603,6 +708,9 @@ local function expired()
             state("off","Lookup timed out. Try Start again or use an item ID.")
         elseif phase=="pending" then
             stop()
+        elseif phase=="quote" and automaticQuote then
+            cancel()
+            quoteFallback()
         else
             cancel()
             ready("Result expired. Checking again soon.")
@@ -642,15 +750,7 @@ function SimpleSniperStep()
     if not affordable(offer.n,offer.total) then return ready("Limits changed. Checking again soon.") end
     if offer.commodity then
         if not unchanged() then return ready("Listing changed. Checking again soon.") end
-        -- Establish the quote state before the request in case an event fires
-        -- synchronously, but leave the clicked button alone until it returns.
-        phase="quote"
-        deadline=GetTime()+6
-        nextScan=nil
-        ownRequest=true
-        AH.StartCommoditiesPurchase(p.id,offer.n)
-        ownRequest=false
-        if phase=="quote" then draw("Checking price. Wait for Confirm.") end
+        requestQuote(false)
     else
         local current=best(false)
         if not current or current.auction~=offer.auction or current.total~=offer.total or current.n~=offer.n then
@@ -714,7 +814,9 @@ events:SetScript("OnEvent",function(_,event,a,b)
             local blocked=tostring(b)
             if ownRequest then blocked=blocked.." (while requesting a commodity quote)" end
             print("SimpleSniper: WoW blocked "..blocked.." during "..tostring(phase)..".")
-            if phase=="quote" or phase=="confirm" or phase=="waiting" then
+            if phase=="quote" and automaticQuote then
+                quoteFallback()
+            elseif phase=="quote" or phase=="confirm" or phase=="waiting" then
                 load(slot,"WoW blocked an action. See chat for details.")
             elseif phase=="pending" then
                 draw("WoW blocked an action. Check mail and gold before retrying.")
@@ -759,8 +861,9 @@ events:SetScript("OnEvent",function(_,event,a,b)
             cancel()
             return ready("Price changed or expired. No purchase sent.")
         end
-        -- Never submit from an event. A new player press must confirm.
-        state("confirm","Price verified. Press Confirm to spend the amount below.",math.min(5,AH.GetQuoteDurationRemaining()))
+        -- The quote is only a price check. The player must still click to buy.
+        automaticQuote=false
+        state("confirm",eachPrice(offer)..". Cap: "..money(p.price)..".",math.min(5,AH.GetQuoteDurationRemaining()))
     elseif phase=="pending" then
         -- Forever's buy dialog uses SUCCEEDED (no payload). Consume the first
         -- matching signal only, while our own order is still outstanding.
