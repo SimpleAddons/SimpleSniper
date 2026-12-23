@@ -1,4 +1,4 @@
-SimpleSniper 0.4.5 | WoW Forever 1.60.1 | Test build
+SimpleSniper 0.4.6 | WoW Forever 1.60.1 | Test build
 
 INSTALL
 Exit WoW. In Battle.net select Forever and use Show in Explorer to locate
